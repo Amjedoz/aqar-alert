@@ -68,9 +68,29 @@ class LdJsonParser(HTMLParser):
             self._buf.append(data)
 
 
+SESSION = None
+
+
+def get_session():
+    """جلسة وحدة لكل التشغيل (مثل المتصفح): نفس الاتصال والكوكيز، وتبدأ بزيارة الصفحة الرئيسية."""
+    global SESSION
+    if SESSION is None:
+        SESSION = http.Session(**IMPERSONATE) if IMPERSONATE else http.Session()
+        SESSION.headers.update(HEADERS)
+        try:
+            SESSION.get(BASE + "/", timeout=30)
+            time.sleep(random.uniform(1.5, 3.0))
+        except Exception as e:
+            print("[warmup]", e)
+    return SESSION
+
+
 def fetch_listings(path):
     url = BASE + "/" + quote(path)
-    r = http.get(url, headers=HEADERS, timeout=30, **IMPERSONATE)
+    r = get_session().get(url, timeout=30)
+    if r.status_code in (403, 429):  # محاولة ثانية بعد انتظار قصير
+        time.sleep(random.uniform(8, 15))
+        r = get_session().get(url, timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
     p = LdJsonParser()
@@ -359,10 +379,15 @@ def main():
     hidden = set(state.get("hidden", []))
     ads_index = state.setdefault("recent_ads", {})
     new_matches, ok, failed, new_ads = [], 0, 0, 0
+    consecutive_fail = 0
 
     if not state.get("paused"):
         for search in cfg["searches"]:
             for d in search["districts"]:
+                if consecutive_fail >= 3 and ok == 0:
+                    print("[abort] first districts all blocked; skipping the rest of this run")
+                    failed += 1
+                    continue
                 silent = d not in seeded  # حي جديد: نحفظ إعلاناته الحالية بدون تنبيه
                 d_ok = False
                 for page in range(1, cfg.get("pages_per_district", 1) + 1):
@@ -371,8 +396,10 @@ def main():
                         ads = fetch_listings(path)
                         ok += 1
                         d_ok = True
+                        consecutive_fail = 0
                     except Exception as e:
                         failed += 1
+                        consecutive_fail += 1
                         print(f"[fail] {path}: {e}")
                         break
                     for ad in ads:
@@ -386,7 +413,7 @@ def main():
                         if (not silent and ad_num > threshold and ad["id"] not in hidden
                                 and matches(ad, search)):
                             new_matches.append(ad)
-                    time.sleep(random.uniform(0.8, 2.0))
+                    time.sleep(random.uniform(2.0, 4.0))
                 if d_ok:
                     seeded.add(d)
 
