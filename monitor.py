@@ -20,6 +20,7 @@ CONFIG_PATH = os.path.join(HERE, "config.json")
 SEEN_PATH = os.path.join(HERE, "seen.json")
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
+ID_BUFFER = 500  # هامش بسيط لإعلانات نُشرت قبل شوي وتأخر ظهورها
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -116,6 +117,8 @@ def main():
     cfg = json.load(open(CONFIG_PATH, encoding="utf-8"))
     first_run = not os.path.exists(SEEN_PATH)
     seen = set() if first_run else set(json.load(open(SEEN_PATH, encoding="utf-8")))
+    # الإعلانات الجديدة فعلاً أرقامها أعلى من أكبر رقم شفناه؛ القديمة اللي تطلع للواجهة نتجاهلها
+    threshold = max((int(i) for i in seen if i.isdigit()), default=0) - ID_BUFFER
 
     new_matches, ok, failed = [], 0, 0
     for d in cfg["districts"]:
@@ -132,7 +135,7 @@ def main():
                 if not ad["id"] or ad["id"] in seen:
                     continue
                 seen.add(ad["id"])
-                if matches(ad, cfg):
+                if ad["id"].isdigit() and int(ad["id"]) > threshold and matches(ad, cfg):
                     new_matches.append(ad)
             time.sleep(random.uniform(0.8, 2.0))
 
