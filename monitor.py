@@ -20,6 +20,7 @@ CONFIG_PATH = os.path.join(HERE, "config.json")
 SEEN_PATH = os.path.join(HERE, "seen.json")
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
+ID_BUFFER = 500  # هامش بسيط لإعلانات نُشرت قبل شوي وتأخرت مراجعتها
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -114,16 +115,20 @@ def fmt(ad):
 
 def load_state():
     if not os.path.exists(SEEN_PATH):
-        return set(), set(), True
+        return set(), set(), True, 0
     data = json.load(open(SEEN_PATH, encoding="utf-8"))
     if isinstance(data, list):  # الصيغة القديمة: كل الأحياء السابقة كانت مفحوصة
-        return set(data), None, False
-    return set(data["ids"]), set(data["districts"]), False
+        return set(data), None, False, None
+    return set(data["ids"]), set(data["districts"]), False, data.get("max_id")
 
 
 def main():
     cfg = json.load(open(CONFIG_PATH, encoding="utf-8"))
-    seen, seeded, first_run = load_state()
+    seen, seeded, first_run, max_id = load_state()
+    if max_id is None:  # أكبر رقم إعلان شفناه = حد الإعلانات الجديدة فعلاً
+        max_id = max((int(i) for i in seen if i.isdigit()), default=0)
+    threshold = max_id - ID_BUFFER
+    run_max = max_id
     all_districts = [d for s in cfg["searches"] for d in s["districts"]]
     if seeded is None:  # ترقية لمرة وحدة من الصيغة القديمة: هذي الأحياء أُضيفت بعد أول تشغيل
         seeded = set(all_districts) - {
@@ -148,7 +153,10 @@ def main():
                     if not ad["id"] or ad["id"] in seen:
                         continue
                     seen.add(ad["id"])
-                    if not silent and matches(ad, search):
+                    ad_num = int(ad["id"]) if ad["id"].isdigit() else 0
+                    run_max = max(run_max, ad_num)
+                    # إعلان قديم رجع للواجهة بعد "تحديث" المعلن: رقمه أقل من الحد، فنتجاهله
+                    if not silent and ad_num > threshold and matches(ad, search):
                         new_matches.append(ad)
                 time.sleep(random.uniform(0.8, 2.0))
             if d_ok:
@@ -159,7 +167,7 @@ def main():
         print("All requests failed — the site is probably blocking this server.")
         sys.exit(1)
 
-    json.dump({"ids": sorted(seen), "districts": sorted(seeded)},
+    json.dump({"ids": sorted(seen), "districts": sorted(seeded), "max_id": run_max},
               open(SEEN_PATH, "w", encoding="utf-8"), ensure_ascii=False)
 
     if first_run:
