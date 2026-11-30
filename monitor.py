@@ -18,6 +18,8 @@ BASE = "https://sa.aqar.fm"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 SEEN_PATH = os.path.join(HERE, "seen.json")
+STATS_PATH = os.path.join(HERE, "stats.json")
+REPORT_EVERY = 3600  # تقرير كل ساعة
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 HEADERS = {
@@ -115,6 +117,42 @@ def fmt(ad):
     return "\n".join(lines)
 
 
+def hourly_report(run_ok, pages_ok, pages_failed, done_districts, total_districts, new_ads, n_matches):
+    """يجمع إحصائيات كل تشغيل، ويرسل ملخص على تلغرام كل ساعة."""
+    now = int(time.time())
+    try:
+        st = json.load(open(STATS_PATH, encoding="utf-8"))
+    except Exception:
+        st = {}
+    st.setdefault("since", now)
+    for k in ("runs", "runs_failed", "pages", "pages_failed", "new_ads", "matches"):
+        st.setdefault(k, 0)
+    done = set(st.get("districts_done", []))
+    st["runs"] += 1
+    st["runs_failed"] += 0 if run_ok else 1
+    st["pages"] += pages_ok
+    st["pages_failed"] += pages_failed
+    st["new_ads"] += new_ads
+    st["matches"] += n_matches
+    done |= set(done_districts)
+    st["districts_done"] = sorted(done)
+
+    if now - st["since"] >= REPORT_EVERY:
+        lines = [
+            "📊 <b>ملخص آخر ساعة</b>",
+            f"🔄 عمليات البحث: {st['runs']}" + (f" (منها {st['runs_failed']} انحظرت)" if st["runs_failed"] else ""),
+            f"📍 الأحياء اللي انفحصت كاملة: {len(done)} من {total_districts}",
+            f"📄 الصفحات المقروءة: {st['pages']}" + (f" (ورُفض {st['pages_failed']} طلب)" if st["pages_failed"] else ""),
+            f"🆕 إعلانات جديدة نزلت في أحيائك: {st['new_ads']}",
+            f"🔔 منها مطابق لطلبك: {st['matches']}",
+        ]
+        if len(done) < total_districts:
+            lines.append("⚠️ بعض الأحياء ما اكتمل فحصها بسبب الحظر، وبتنفحص في الساعة الجاية.")
+        send_telegram("\n".join(lines))
+        st = {"since": now}
+    json.dump(st, open(STATS_PATH, "w", encoding="utf-8"), ensure_ascii=False)
+
+
 def main():
     cfg = json.load(open(CONFIG_PATH, encoding="utf-8"))
     first_run = not os.path.exists(SEEN_PATH)
@@ -124,7 +162,7 @@ def main():
     # وأي إعلان ما شفناه قبل = إعلان جديد في السوق
     filter_path = cfg.get("filter_path", "")
     max_pages = cfg.get("max_pages", 40)
-    new_matches, ok, failed = [], 0, 0
+    new_matches, ok, failed, new_ads, done_districts = [], 0, 0, 0, []
     districts = list(cfg["districts"])
     random.shuffle(districts)  # ترتيب مختلف كل مرة، عشان لو انقطع التشغيل ما تتأثر نفس الأحياء دايماً
     consecutive_fail = 0
@@ -134,6 +172,7 @@ def main():
             break
         base = f"{cfg['category']}/{cfg['city']}/{d}" + (f"/{filter_path}" if filter_path else "")
         run_ids = set()
+        district_failed = False
         for page in range(1, max_pages + 1):
             path = base + (f"/{page}" if page > 1 else "")
             try:
@@ -143,6 +182,7 @@ def main():
             except Exception as e:
                 failed += 1
                 consecutive_fail += 1
+                district_failed = True
                 print(f"[fail] {path}: {e}")
                 break
             fresh = [ad for ad in ads if ad["id"] and ad["id"] not in run_ids]
@@ -153,15 +193,19 @@ def main():
                 if ad["id"] in seen:
                     continue
                 seen.add(ad["id"])
+                new_ads += 1
                 if matches(ad, cfg):
                     new_matches.append(ad)
             time.sleep(random.uniform(2.0, 3.5))
             if len(ads) < 20:
                 break
+        if not district_failed:
+            done_districts.append(d)
 
     print(f"pages ok={ok} failed={failed} new_matches={len(new_matches)} seen={len(seen)}")
     if ok == 0:
         print("All requests failed — the site is probably blocking this server.")
+        hourly_report(False, 0, failed, [], len(cfg["districts"]), 0, 0)
         sys.exit(1)
 
     json.dump(sorted(seen), open(SEEN_PATH, "w", encoding="utf-8"))
@@ -175,6 +219,7 @@ def main():
         time.sleep(1)
     if len(new_matches) > 15:
         send_telegram(f"…و {len(new_matches) - 15} إعلانات مطابقة أخرى.")
+    hourly_report(True, ok, failed, done_districts, len(cfg["districts"]), new_ads, len(new_matches))
 
 
 if __name__ == "__main__":
