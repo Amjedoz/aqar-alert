@@ -20,7 +20,6 @@ CONFIG_PATH = os.path.join(HERE, "config.json")
 SEEN_PATH = os.path.join(HERE, "seen.json")
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
-ID_BUFFER = 500  # هامش بسيط لإعلانات نُشرت قبل شوي وتأخر ظهورها
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -117,13 +116,17 @@ def main():
     cfg = json.load(open(CONFIG_PATH, encoding="utf-8"))
     first_run = not os.path.exists(SEEN_PATH)
     seen = set() if first_run else set(json.load(open(SEEN_PATH, encoding="utf-8")))
-    # الإعلانات الجديدة فعلاً أرقامها أعلى من أكبر رقم شفناه؛ القديمة اللي تطلع للواجهة نتجاهلها
-    threshold = max((int(i) for i in seen if i.isdigit()), default=0) - ID_BUFFER
 
+    # عقار ما يرتب الإعلانات من الأحدث، فنقرأ كل صفحات كل حي (مفلترة بالسعر من عقار نفسه)
+    # وأي إعلان ما شفناه قبل = إعلان جديد في السوق
+    filter_path = cfg.get("filter_path", "")
+    max_pages = cfg.get("max_pages", 40)
     new_matches, ok, failed = [], 0, 0
     for d in cfg["districts"]:
-        for page in range(1, cfg.get("pages_per_district", 1) + 1):
-            path = f"{cfg['category']}/{cfg['city']}/{d}" + (f"/{page}" if page > 1 else "")
+        base = f"{cfg['category']}/{cfg['city']}/{d}" + (f"/{filter_path}" if filter_path else "")
+        run_ids = set()
+        for page in range(1, max_pages + 1):
+            path = base + (f"/{page}" if page > 1 else "")
             try:
                 ads = fetch_listings(path)
                 ok += 1
@@ -131,13 +134,19 @@ def main():
                 failed += 1
                 print(f"[fail] {path}: {e}")
                 break
-            for ad in ads:
-                if not ad["id"] or ad["id"] in seen:
+            fresh = [ad for ad in ads if ad["id"] and ad["id"] not in run_ids]
+            if not fresh:  # آخر الصفحات: عقار يعيد نفس الإعلانات
+                break
+            for ad in fresh:
+                run_ids.add(ad["id"])
+                if ad["id"] in seen:
                     continue
                 seen.add(ad["id"])
-                if ad["id"].isdigit() and int(ad["id"]) > threshold and matches(ad, cfg):
+                if matches(ad, cfg):
                     new_matches.append(ad)
-            time.sleep(random.uniform(0.8, 2.0))
+            time.sleep(random.uniform(1.0, 2.0))
+            if len(ads) < 20:
+                break
 
     print(f"pages ok={ok} failed={failed} new_matches={len(new_matches)} seen={len(seen)}")
     if ok == 0:
