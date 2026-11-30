@@ -194,7 +194,12 @@ def main():
                 district_failed = True
                 print(f"[fail] {path}: {e}")
                 break
-            fresh = [ad for ad in ads if ad["id"] and ad["id"] not in run_ids]
+            # أحياناً عقار يعرض إعلانات من مدن ثانية لما الحي ما فيه نتائج كفاية؛ نتجاهلها
+            slug = d.split("/")[-1]
+            local = [ad for ad in ads if slug in (ad["url"] or "")]
+            if not local:
+                break
+            fresh = [ad for ad in local if ad["id"] and ad["id"] not in run_ids]
             if not fresh:  # آخر الصفحات: عقار يعيد نفس الإعلانات
                 break
             for ad in fresh:
