@@ -42,12 +42,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
         run: |
-          prev=$(gh api "repos/${{ github.repository }}/actions/workflows/aqar.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion' || echo unknown)
-          echo "this=$JOB_STATUS prev=$prev"
+          last3=$(gh api "repos/${{ github.repository }}/actions/workflows/aqar.yml/runs?status=completed&per_page=3" --jq '[.workflow_runs[].conclusion] | join(",")' || echo unknown)
+          echo "this=$JOB_STATUS last3=$last3"
           msg=""
-          if [ "$JOB_STATUS" != "success" ] && [ "$prev" = "success" ]; then
-            msg="⚠️ البوت ما قدر يفتح عقار (غالباً حظر مؤقت). بيحاول تلقائياً، وبعلمك أول ما يرجع."
-          elif [ "$JOB_STATUS" = "success" ] && [ "$prev" = "failure" ]; then
+          # ننبه بس لو الحظر استمر ٣ تشغيلات ورا بعض (حوالي ٣٠ دقيقة)
+          if [ "$JOB_STATUS" != "success" ] && [[ "$last3" == failure,failure,success* ]]; then
+            msg="⚠️ البوت ما قدر يفتح عقار من نص ساعة (غالباً حظر). بيحاول تلقائياً، وبعلمك أول ما يرجع."
+          elif [ "$JOB_STATUS" = "success" ] && [ "$last3" = "failure,failure,failure" ]; then
             msg="✅ رجع البوت يقرأ عقار بشكل طبيعي."
           fi
           if [ -n "$msg" ]; then
