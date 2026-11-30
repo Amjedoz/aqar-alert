@@ -117,7 +117,7 @@ def fmt(ad):
     return "\n".join(lines)
 
 
-def hourly_report(run_ok, pages_ok, pages_failed, done_districts, total_districts, new_ads, n_matches):
+def hourly_report(run_ok, pages_ok, pages_failed, done_districts, all_districts, new_ads, n_matches):
     """يجمع إحصائيات كل تشغيل، ويرسل ملخص على تلغرام كل ساعة."""
     now = int(time.time())
     try:
@@ -137,6 +137,7 @@ def hourly_report(run_ok, pages_ok, pages_failed, done_districts, total_district
     done |= set(done_districts)
     st["districts_done"] = sorted(done)
 
+    total_districts = len(all_districts)
     if now - st["since"] >= REPORT_EVERY:
         lines = [
             "📊 <b>ملخص آخر ساعة</b>",
@@ -146,8 +147,11 @@ def hourly_report(run_ok, pages_ok, pages_failed, done_districts, total_district
             f"🆕 إعلانات جديدة نزلت في أحيائك: {st['new_ads']}",
             f"🔔 منها مطابق لطلبك: {st['matches']}",
         ]
-        if len(done) < total_districts:
-            lines.append("⚠️ بعض الأحياء ما اكتمل فحصها بسبب الحظر، وبتنفحص في الساعة الجاية.")
+        missing = [d.split("/")[-1].replace("حي-", "").replace("-", " ")
+                   for d in all_districts if d not in done]
+        if missing:
+            lines.append("⚠️ ما اكتمل فحصها (بسبب الحظر): " + "، ".join(missing))
+            lines.append("بتنفحص في الساعة الجاية.")
         send_telegram("\n".join(lines))
         st = {"since": now}
     json.dump(st, open(STATS_PATH, "w", encoding="utf-8"), ensure_ascii=False)
@@ -205,7 +209,7 @@ def main():
     print(f"pages ok={ok} failed={failed} new_matches={len(new_matches)} seen={len(seen)}")
     if ok == 0:
         print("All requests failed — the site is probably blocking this server.")
-        hourly_report(False, 0, failed, [], len(cfg["districts"]), 0, 0)
+        hourly_report(False, 0, failed, [], cfg["districts"], 0, 0)
         sys.exit(1)
 
     json.dump(sorted(seen), open(SEEN_PATH, "w", encoding="utf-8"))
@@ -219,7 +223,7 @@ def main():
         time.sleep(1)
     if len(new_matches) > 15:
         send_telegram(f"…و {len(new_matches) - 15} إعلانات مطابقة أخرى.")
-    hourly_report(True, ok, failed, done_districts, len(cfg["districts"]), new_ads, len(new_matches))
+    hourly_report(True, ok, failed, done_districts, cfg["districts"], new_ads, len(new_matches))
 
 
 if __name__ == "__main__":
