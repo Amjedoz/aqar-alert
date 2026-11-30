@@ -20,6 +20,7 @@ CONFIG_PATH = os.path.join(HERE, "config.json")
 SEEN_PATH = os.path.join(HERE, "seen.json")
 STATS_PATH = os.path.join(HERE, "stats.json")
 REPORT_EVERY = 3600  # تقرير كل ساعة
+RUN_BUDGET = 9 * 60  # أقصى مدة للبحث في التشغيل الواحد، عشان يحفظ ويرسل قبل ما ينقطع
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 HEADERS = {
@@ -54,7 +55,7 @@ def fetch_listings(path):
     url = BASE + "/" + quote(path)
     r = http.get(url, headers=HEADERS, timeout=30, **IMPERSONATE)
     if r.status_code in (403, 429):  # عقار يحد من كثرة الطلبات: ننتظر ونحاول مرة ثانية
-        time.sleep(random.uniform(20, 30))
+        time.sleep(random.uniform(8, 12))
         r = http.get(url, headers=HEADERS, timeout=30, **IMPERSONATE)
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
@@ -170,7 +171,11 @@ def main():
     districts = list(cfg["districts"])
     random.shuffle(districts)  # ترتيب مختلف كل مرة، عشان لو انقطع التشغيل ما تتأثر نفس الأحياء دايماً
     consecutive_fail = 0
+    started = time.time()
     for d in districts:
+        if time.time() - started > RUN_BUDGET:
+            print("[stop] time budget reached; remaining districts next run")
+            break
         if consecutive_fail >= 3:
             print("[stop] too many blocked requests in a row; ending this run early")
             break
