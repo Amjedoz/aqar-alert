@@ -51,6 +51,9 @@ class LdJsonParser(HTMLParser):
 def fetch_listings(path):
     url = BASE + "/" + quote(path)
     r = http.get(url, headers=HEADERS, timeout=30, **IMPERSONATE)
+    if r.status_code in (403, 429):  # عقار يحد من كثرة الطلبات: ننتظر ونحاول مرة ثانية
+        time.sleep(random.uniform(20, 30))
+        r = http.get(url, headers=HEADERS, timeout=30, **IMPERSONATE)
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
     p = LdJsonParser()
@@ -122,7 +125,13 @@ def main():
     filter_path = cfg.get("filter_path", "")
     max_pages = cfg.get("max_pages", 40)
     new_matches, ok, failed = [], 0, 0
-    for d in cfg["districts"]:
+    districts = list(cfg["districts"])
+    random.shuffle(districts)  # ترتيب مختلف كل مرة، عشان لو انقطع التشغيل ما تتأثر نفس الأحياء دايماً
+    consecutive_fail = 0
+    for d in districts:
+        if consecutive_fail >= 3:
+            print("[stop] too many blocked requests in a row; ending this run early")
+            break
         base = f"{cfg['category']}/{cfg['city']}/{d}" + (f"/{filter_path}" if filter_path else "")
         run_ids = set()
         for page in range(1, max_pages + 1):
@@ -130,8 +139,10 @@ def main():
             try:
                 ads = fetch_listings(path)
                 ok += 1
+                consecutive_fail = 0
             except Exception as e:
                 failed += 1
+                consecutive_fail += 1
                 print(f"[fail] {path}: {e}")
                 break
             fresh = [ad for ad in ads if ad["id"] and ad["id"] not in run_ids]
@@ -144,7 +155,7 @@ def main():
                 seen.add(ad["id"])
                 if matches(ad, cfg):
                     new_matches.append(ad)
-            time.sleep(random.uniform(1.0, 2.0))
+            time.sleep(random.uniform(2.0, 3.5))
             if len(ads) < 20:
                 break
 
